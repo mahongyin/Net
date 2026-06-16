@@ -44,15 +44,13 @@ class App : Application() {
             // LogCat是否输出异常日志, 异常日志可以快速定位网络请求错误
             setDebug(BuildConfig.DEBUG)
 
-            // AndroidStudio OkHttp Profiler 插件输出网络日志
-            addInterceptor(LogRecordInterceptor(BuildConfig.DEBUG))
-
             // 添加持久化Cookie管理
             cookieJar(PersistentCookieJar(this@App))
 
-            // 仅开发模式启用通知栏监听网络日志, 该框架存在下载大文件时内存溢出崩溃请等待官方修复 https://github.com/ChuckerTeam/chucker/issues/1068
+            //addInterceptor(xxxx)早于 okhttp3.internal.http.BridgeInterceptor 早于addNetworkInterceptor
             if (BuildConfig.DEBUG) {
-                addInterceptor(
+                // 仅开发模式启用通知栏监听网络日志, 该框架存在下载大文件时内存溢出崩溃请等待官方修复 https://github.com/ChuckerTeam/chucker/issues/1068
+                addNetworkInterceptor(
                     ChuckerInterceptor.Builder(this@App)
                         .collector(ChuckerCollector(this@App))
                         .maxContentLength(250000L)
@@ -60,6 +58,9 @@ class App : Application() {
                         .alwaysReadResponseBody(false)
                         .build()
                 )
+
+                // AndroidStudio OkHttp Profiler 插件输出网络日志
+                addNetworkInterceptor(LogRecordInterceptor(true))
             }
 
             // 添加请求拦截器, 可配置全局/动态参数

@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 日志记录器
+ * 通过日志筛选 显示到 OkHttpProfiler插件中
  */
 object LogRecorder {
 
