@@ -52,6 +52,22 @@ sealed class NetTag {
     @JvmInline
     value class DownloadTempFile(val value: Boolean = true)
 
+    /** 是否启用下载断点续传 */
+    @JvmInline
+    value class DownloadResume(val value: Boolean = true)
+
+    /** 断点续传的本地文件信息, 由请求拦截器在请求发出前生成 */
+    data class DownloadResumeInfo(
+        val tempFile: File,
+        val targetFile: File,
+        val offset: Long,
+        /** 服务端校验值(ETag 或 Last-Modified), 用于 If-Range 防止不同版本文件拼接 */
+        val validator: String? = null
+    ) {
+        /** 记录校验值的伴随文件, 与临时文件同生命周期 */
+        val metaFile: File get() = File(tempFile.absolutePath + ".meta")
+    }
+
     @JvmInline
     value class DownloadFileConflictRename(val value: Boolean = true)
 

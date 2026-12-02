@@ -35,12 +35,16 @@ import java.util.concurrent.ConcurrentLinkedQueue
 class NetResponseBody(
     private val body: ResponseBody,
     private val progressListeners: ConcurrentLinkedQueue<ProgressListener>? = null,
+    private val offset: Long = 0L,
     private val complete: (() -> Unit)? = null
 ) : ResponseBody() {
 
     private val progress = Progress()
     private val bufferedSource by lazy { body.source().toProgress().buffer() }
     private val contentLength by lazy { body.contentLength() }
+    private val totalLength by lazy {
+        if (contentLength >= 0) contentLength + offset else -1L
+    }
 
     override fun contentType(): MediaType? {
         return body.contentType()
@@ -55,7 +59,7 @@ class NetResponseBody(
     }
 
     private fun Source.toProgress() = object : ForwardingSource(this) {
-        private var readByteCount: Long = 0
+        private var readByteCount: Long = offset
 
         @Throws(IOException::class)
         override fun read(sink: Buffer, byteCount: Long): Long {
@@ -67,14 +71,14 @@ class NetResponseBody(
                     progressListeners.forEach { progressListener ->
                         progressListener.intervalByteCount += if (bytesRead != -1L) bytesRead else 0
                         val currentInterval = currentElapsedTime - progressListener.elapsedTime
-                        if (!progress.finish && (readByteCount == contentLength || bytesRead == -1L || currentInterval >= progressListener.interval)) {
-                            if (readByteCount == contentLength || bytesRead == -1L) {
+                        if (!progress.finish && (readByteCount == totalLength || bytesRead == -1L || currentInterval >= progressListener.interval)) {
+                            if (readByteCount == totalLength || bytesRead == -1L) {
                                 progress.finish = true
                             }
                             progressListener.onProgress(
                                 progress.apply {
                                     currentByteCount = readByteCount
-                                    totalByteCount = contentLength
+                                    totalByteCount = totalLength
                                     intervalByteCount = progressListener.intervalByteCount
                                     intervalTime = currentInterval
                                 }

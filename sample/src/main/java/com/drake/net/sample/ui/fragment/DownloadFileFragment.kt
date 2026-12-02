@@ -30,6 +30,7 @@ class DownloadFileFragment :
                     setDownloadDir(requireContext().filesDir)
                     setDownloadMd5Verify()
                     setDownloadTempFile()
+                    setDownloadResume()
                     addDownloadListener(object : ProgressListener() {
                         override fun onProgress(p: Progress) {
                             binding.seek?.post {

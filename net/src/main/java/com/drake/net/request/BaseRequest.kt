@@ -419,6 +419,18 @@ abstract class BaseRequest {
     }
 
     /**
+     * 下载断点续传
+     * 启用后未完成的文件始终以 `.downloading` 临时文件保存, 失败或取消不会删除,
+     * 下次请求相同文件会自动发送Range请求从已下载位置继续, 下载完成后重命名为目标文件
+     *
+     * 需要服务端支持Range. 若服务端返回200(不支持Range)或206的起始位置不匹配, 会自动改为全量覆盖下载
+     * 由于请求发出前就需要确定临时文件路径, 必须指定[setDownloadFileName]或给[setDownloadDir]传入完整文件路径
+     */
+    fun setDownloadResume(enabled: Boolean = true) {
+        okHttpRequest.tagOf(NetTag.DownloadResume(enabled))
+    }
+
+    /**
      * 下载监听器
      */
     fun addDownloadListener(progressListener: ProgressListener) {

@@ -35,7 +35,9 @@ import com.drake.net.exception.NetException
 import com.drake.net.exception.NetSocketTimeoutException
 import com.drake.net.exception.NetUnknownHostException
 import com.drake.net.exception.NoCacheException
+import com.drake.net.request.createDownloadResumeInfo
 import com.drake.net.request.tagOf
+import com.drake.net.response.isRangeResponse
 import com.drake.net.tag.NetTag
 import okhttp3.CacheControl
 import okhttp3.Interceptor
@@ -52,6 +54,16 @@ object NetOkHttpInterceptor : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         var request = chain.request()
+        val resumeInfo = request.createDownloadResumeInfo()
+        if (resumeInfo != null) {
+            request = request.newBuilder().apply {
+                tag(NetTag.DownloadResumeInfo::class.java, resumeInfo)
+                if (resumeInfo.offset > 0) {
+                    addHeader("Range", "bytes=${resumeInfo.offset}-")
+                    resumeInfo.validator?.let { addHeader("If-Range", it) }
+                }
+            }.build()
+        }
         val reqBody = request.body?.toNetRequestBody(request.tagOf<NetTag.UploadListeners>())
         val cache = request.tagOf<ForceCache>() ?: NetConfig.forceCache
         val cacheMode = request.tagOf<CacheMode>()
@@ -88,7 +100,13 @@ object NetOkHttpInterceptor : Interceptor {
             } else {
                 chain.proceed(request)
             }
-            val respBody = response.body?.toNetResponseBody(request.tagOf<NetTag.DownloadListeners>()) {
+            val resumeOffset = if (resumeInfo != null && response.isRangeResponse(resumeInfo.offset)) {
+                resumeInfo.offset
+            } else 0L
+            val respBody = response.body?.toNetResponseBody(
+                request.tagOf<NetTag.DownloadListeners>(),
+                resumeOffset
+            ) {
                 removeRunningCall(chain)
             }
             response = response.newBuilder().body(respBody).build()

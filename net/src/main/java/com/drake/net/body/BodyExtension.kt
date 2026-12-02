@@ -35,8 +35,10 @@ import java.util.concurrent.ConcurrentLinkedQueue
 fun RequestBody.toNetRequestBody(listeners: ConcurrentLinkedQueue<ProgressListener>? = null) = NetRequestBody(this, listeners)
 
 fun ResponseBody.toNetResponseBody(
-    listeners: ConcurrentLinkedQueue<ProgressListener>? = null, complete: (() -> Unit)? = null
-) = NetResponseBody(this, listeners, complete)
+    listeners: ConcurrentLinkedQueue<ProgressListener>? = null,
+    offset: Long = 0L,
+    complete: (() -> Unit)? = null
+) = NetResponseBody(this, listeners, offset, complete)
 
 /**
  * 复制一段指定长度的字符串内容

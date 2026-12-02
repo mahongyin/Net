@@ -34,10 +34,10 @@ import com.drake.net.tag.NetTag
 import com.drake.net.utils.md5
 import okhttp3.Response
 import okhttp3.internal.closeQuietly
-import okio.buffer
-import okio.sink
+import okio.BufferedSource
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.lang.reflect.Type
 import java.net.SocketException
 import java.net.URLDecoder
@@ -91,12 +91,17 @@ fun Response.file(): File? {
         fileName = temp.substringAfterLast(File.separatorChar)
         dirFile
     }
+    val resumeInfo = request.downloadResumeInfo()
     try {
         if (file.exists()) {
             // MD5校验匹配文件
             if (request.downloadMd5Verify()) {
                 val md5Header = header("Content-MD5")
                 if (md5Header != null && file.md5(true) == md5Header) {
+                    resumeInfo?.let {
+                        it.tempFile.delete()
+                        it.metaFile.delete()
+                    }
                     val downloadListeners = request.tagOf<NetTag.DownloadListeners>()
                     if (!downloadListeners.isNullOrEmpty()) {
                         val fileSize = file.length()
@@ -114,7 +119,7 @@ fun Response.file(): File? {
                 }
             }
             // 命名冲突添加序列数字的后缀
-            if (request.downloadConflictRename() && file.name == fileName) {
+            if (resumeInfo == null && request.downloadConflictRename() && file.name == fileName) {
                 val fileExtension = file.extension
                 val fileNameWithoutExtension = file.nameWithoutExtension
                 fun rename(index: Long): File {
@@ -127,29 +132,74 @@ fun Response.file(): File? {
             }
         }
 
-        // 临时文件
-        if (request.downloadTempFile()) {
-            file = File(dir, file.name + ".downloading")
+        val targetFile: File
+        val tempFile: File
+        if (resumeInfo != null) {
+            targetFile = resumeInfo.targetFile
+            tempFile = resumeInfo.tempFile
+        } else {
+            targetFile = file
+            // 临时文件
+            tempFile = if (request.downloadTempFile()) File(dir, file.name + ".downloading") else file
         }
+
         val source = body?.source() ?: return null
-        if (!file.exists()) file.createNewFile()
-        file.sink().buffer().use {
-            it.writeAll(source)
-            source.closeQuietly()
+        if (resumeInfo != null) {
+            // 优先用ETag, 其次Last-Modified. 全量覆盖时校验值可能已变化, 提前写入以便失败后仍能安全续传
+            val responseValidator = header("ETag")?.takeUnless { it.isBlank() }
+                ?: header("Last-Modified")?.takeUnless { it.isBlank() }
+            if (responseValidator != null) {
+                runCatching { resumeInfo.metaFile.writeText(responseValidator) }
+            } else {
+                resumeInfo.metaFile.delete()
+            }
         }
+        val append = isRangeResponse(resumeInfo?.offset ?: 0L)
+        tempFile.parentFile?.let { if (!it.exists()) it.mkdirs() }
+        RandomAccessFile(tempFile, "rw").use { randomAccessFile ->
+            if (append) {
+                randomAccessFile.seek(resumeInfo!!.offset)
+            } else {
+                randomAccessFile.setLength(0L)
+            }
+            copyTo(randomAccessFile, source)
+        }
+        source.closeQuietly()
+
         // 下载完毕删除临时文件
-        if (request.downloadTempFile()) {
-            val fileFinal = File(dir, fileName)
-            file.renameTo(fileFinal)
-            return fileFinal
+        if (resumeInfo != null || request.downloadTempFile()) {
+            if (!tempFile.renameTo(targetFile)) {
+                throw IOException("Rename temp file failed: ${tempFile.absolutePath} -> ${targetFile.absolutePath}")
+            }
+            resumeInfo?.metaFile?.delete()
+            return targetFile
         }
-        return file
+        return tempFile
     } catch (e: SocketException) {
-        // 取消请求需要删除下载临时文件
-        if (request.downloadTempFile()) file.delete()
+        // 取消请求保留续传临时文件, 普通下载删除临时文件
+        if (resumeInfo == null && request.downloadTempFile()) file.delete()
         throw CancellationException(e)
     } catch (e: Exception) {
         throw DownloadFileException(this, cause = e)
+    }
+}
+
+/**
+ * 服务端是否确认从指定偏移续传, 只有206且Content-Range的起始位置一致才认为是有效续传
+ */
+internal fun Response.isRangeResponse(offset: Long): Boolean {
+    if (offset <= 0 || code != 206) return false
+    val contentRange = header("Content-Range") ?: return false
+    val start = contentRange.substringAfter("bytes ").substringBefore("-").trim().toLongOrNull()
+    return start == offset
+}
+
+private fun copyTo(randomAccessFile: RandomAccessFile, source: BufferedSource) {
+    val buffer = ByteArray(8 * 1024)
+    while (true) {
+        val length = source.read(buffer)
+        if (length == -1) break
+        randomAccessFile.write(buffer, 0, length)
     }
 }
 

@@ -31,6 +31,7 @@ import com.drake.net.tag.NetTag
 import kotlinx.coroutines.CoroutineExceptionHandler
 import okhttp3.OkHttpUtils
 import okhttp3.Request
+import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.reflect.KType
 
@@ -192,6 +193,44 @@ fun Request.downloadFileNameDecode(): Boolean {
  */
 fun Request.downloadTempFile(): Boolean {
     return tagOf<NetTag.DownloadTempFile>()?.value == true
+}
+
+/**
+ * 下载是否启用断点续传
+ */
+fun Request.downloadResume(): Boolean {
+    return tagOf<NetTag.DownloadResume>()?.value == true
+}
+
+/**
+ * 读取断点续传信息, 仅在请求发出后可用
+ */
+fun Request.downloadResumeInfo(): NetTag.DownloadResumeInfo? {
+    return tagOf<NetTag.DownloadResumeInfo>()
+}
+
+/**
+ * 在请求发出前根据最终的文件名/目录生成断点续传信息
+ * 临时文件命名规则与[downloadTempFile]一致: 文件名 + .downloading
+ * 已下载长度直接取临时文件大小, 失败或取消时临时文件会被保留
+ */
+fun Request.createDownloadResumeInfo(): NetTag.DownloadResumeInfo? {
+    if (!downloadResume()) return null
+    downloadResumeInfo()?.let { return it }
+    val dir = File(downloadFileDir())
+    val targetFile = if (dir.isDirectory) {
+        val name = downloadFileName()?.takeUnless { it.isBlank() } ?: return null
+        File(dir, name)
+    } else {
+        dir
+    }
+    val tempFile = File(targetFile.parentFile, targetFile.name + ".downloading")
+    val metaFile = File(tempFile.absolutePath + ".meta")
+    val validator = if (tempFile.isFile && metaFile.isFile) {
+        runCatching { metaFile.readText().trim().takeUnless { it.isBlank() } }.getOrNull()
+    } else null
+    val offset = if (tempFile.isFile) tempFile.length() else 0L
+    return NetTag.DownloadResumeInfo(tempFile, targetFile, offset, validator)
 }
 //</editor-fold>
 
