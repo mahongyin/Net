@@ -64,7 +64,7 @@ fun OkHttpClient.Builder.toNetOkhttp() = apply {
 
 
 /**
- * 配置信任所有证书
+ * 配置信任证书  可用于自签证书/内部 CA/证书钉扎，安全取决于证书配置
  * @param trustManager 如果需要自己校验，那么可以自己实现相关校验，如果不需要自己校验，那么传null即可
  * @param bksFile  客户端使用bks证书校验服务端证书
  * @param password bks证书的密码
@@ -78,7 +78,7 @@ fun OkHttpClient.Builder.setSSLCertificate(
         val trustManagerFinal: X509TrustManager = trustManager ?: Https.UnSafeTrustManager
 
         val keyManagers = prepareKeyManager(bksFile, password)
-        val sslContext = SSLContext.getInstance("TLS")
+        val sslContext = SSLContext.getInstance("TLS") // 除非有合规要求强制最低"TLSv1.2"更严格的会排除老设备
         // 用上面得到的trustManagers初始化SSLContext，这样sslContext就会信任keyStore中的证书
         // 第一个参数是授权的密钥管理器，用来授权验证，比如授权自签名的证书验证。第二个是被授权的证书管理器，用来验证服务器端的证书
         sslContext.init(keyManagers, arrayOf<TrustManager?>(trustManagerFinal), null)
@@ -92,8 +92,8 @@ fun OkHttpClient.Builder.setSSLCertificate(
     }
 }
 
-/**
- * 配置信任所有证书
+/**你要信任特定自签证书或做证书钉扎，请使用该方法
+ * 配置信任证书
  * @param certificates 含有服务端公钥的证书校验服务端证书
  * @param bksFile  客户端使用bks证书校验服务端证书
  * @param password bks证书的密码
@@ -114,6 +114,14 @@ fun OkHttpClient.Builder.setSSLCertificate(
 fun OkHttpClient.Builder.trustSSLCertificate() = apply {
     hostnameVerifier(Https.UnSafeHostnameVerifier)
     setSSLCertificate(null)
+}
+/**
+ * 验证证书过期 比全信任强点，但仍不安全
+ */
+fun OkHttpClient.Builder.verifySSLCertificate() = apply {
+    // client.hostnameVerifier(); // == OkHostnameVerifier.INSTANCE
+    hostnameVerifier(Https.VerifyHostnameVerifier)
+    setSSLCertificate(Https.VerifyTrustManager)
 }
 
 /**

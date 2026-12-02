@@ -24,6 +24,7 @@
 package com.drake.net.utils
 
 import com.drake.net.Net
+import okhttp3.internal.tls.OkHostnameVerifier
 import java.io.IOException
 import java.io.InputStream
 import java.security.KeyStore
@@ -56,6 +57,58 @@ object Https {
         }
 
         override fun getAcceptedIssuers(): Array<X509Certificate> {
+            return arrayOf()
+        }
+    }
+
+    /**
+     * 安全的HostnameVerifier - 校验主机名
+     */
+    var VerifyHostnameVerifier = HostnameVerifier { hostname, session ->
+        // 使用默认的主机名校验
+        //HttpsURLConnection.getDefaultHostnameVerifier().verify(hostname, session)
+        //okhttp 默认的主机名校验实现，也是严格校验的
+        OkHostnameVerifier.verify(hostname, session)
+    }
+
+    /**
+     * 只校验了 证书链非空检查和有效期检查  【】攻击者只要准备一张未过期、主机名匹配的自签名证书，就可能通过校验。
+     * 没有校验证书链签名是否可信；
+     * 没有使用系统信任证书库；
+     * 没有验证证书是否由可信 CA 签发；
+     * 没有做证书钉扎；"具体证书"
+     * 没有做吊销状态检查；
+     * getAcceptedIssuers() 返回空数组。
+     */
+    var VerifyTrustManager: X509TrustManager = object : X509TrustManager {
+
+        override fun checkClientTrusted(
+            chain: Array<out X509Certificate?>?,
+            authType: String?
+        ) {
+            if (chain.isNullOrEmpty()) {
+                throw CertificateException("Certificate chain is empty")
+            }
+            // 检查证书是否过期
+            for (cert in chain) {
+                cert?.checkValidity()
+            }
+        }
+
+        override fun checkServerTrusted(
+            chain: Array<out X509Certificate?>?,
+            authType: String?
+        ) {
+            if (chain.isNullOrEmpty()) {
+                throw CertificateException("Certificate chain is empty")
+            }
+            // 检查证书是否过期
+            for (cert in chain) {
+                cert?.checkValidity()
+            }
+        }
+
+        override fun getAcceptedIssuers(): Array<out X509Certificate?> {
             return arrayOf()
         }
     }

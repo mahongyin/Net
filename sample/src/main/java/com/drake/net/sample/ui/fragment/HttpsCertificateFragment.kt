@@ -16,10 +16,30 @@ class HttpsCertificateFragment :
 
     override fun initView() {
         binding.btnTrustCertificate.setOnClickListener(this::trustAllCertificate)
+        binding.btnDefaultCertificate.setOnClickListener(this::defaultCertificate)
         binding.btnImportCertificate.setOnClickListener(this::importCertificate)
     }
 
     override fun initData() {
+    }
+
+    /**
+     * 默认 使用系统 CA + 默认主机名校验
+     * 大部分情况下还是建议在Application中配置一次全局的证书
+     */
+    private fun defaultCertificate(view: View) {
+        scopeNetLife {
+            binding.tvResponse.text = Get<String>("https://wanandroid.com/harmony/index/json") {
+                // 构建新的客户端
+                // 不调用 trustSSLCertificate()
+                // 不调用 verifySSLCertificate()
+                // 不调用 setSSLCertificate() 、sslSocketFactory()
+                //Okhttp默认使用系统 CA + 默认主机名校验
+                okHttpClient = OkHttpClient.Builder().build()
+            }.await()
+        }.catch {
+            binding.tvResponse.text = "请求时出错"
+        }
     }
 
     /**
@@ -28,10 +48,12 @@ class HttpsCertificateFragment :
      */
     private fun trustAllCertificate(view: View) {
         scopeNetLife {
-            binding.tvResponse.text = Get<String>("https://github.com/liangjingkanji/Net/") {
+            binding.tvResponse.text = Get<String>("https://wanandroid.com/harmony/index/json") {
                 // 构建新的客户端
                 okHttpClient = OkHttpClient.Builder().trustSSLCertificate().build()
             }.await()
+        }.catch {
+            binding.tvResponse.text = "请求时出错"
         }
     }
 
@@ -40,7 +62,7 @@ class HttpsCertificateFragment :
      */
     private fun importCertificate(view: View) {
         scopeNetLife {
-            Get<String>("https://github.com/liangjingkanji/Net/") {
+            Get<String>("https://wanandroid.com/harmony/index/json") {
                 // 使用现在客户端
                 setClient {
                     val privateCertificate = resources.assets.open("https.certificate")
@@ -48,6 +70,7 @@ class HttpsCertificateFragment :
                 }
             }.await()
         }.catch {
+            binding.tvResponse.text = "作者没有证书, 只是演示代码, O(∩_∩)O哈哈~"
             toast("作者没有证书, 只是演示代码, O(∩_∩)O哈哈~")
         }
     }

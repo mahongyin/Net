@@ -36,8 +36,8 @@ class MockDispatcher : Dispatcher() {
 
     override fun dispatch(request: RecordedRequest): MockResponse {
         return when (request.requestUrl?.encodedPath ?: "") {
-            Api.TEXT -> getString("Request Success : ${request.method}")
-            Api.DELAY -> getString("Request Success : ${request.method}").setBodyDelay(2, TimeUnit.SECONDS)
+            Api.TEXT -> getString("Request Success : ${request.headers}")
+            Api.DELAY -> getString("Request Success : ${request.headers}").setBodyDelay(2, TimeUnit.SECONDS)
             Api.UPLOAD -> uploadFile(request)
             Api.GAME -> getRawResponse(R.raw.game)
             Api.DATA -> getRawResponse(R.raw.data)
@@ -50,7 +50,7 @@ class MockDispatcher : Dispatcher() {
     }
 
     private fun getString(text: String): MockResponse {
-        return MockResponse().setHeader("Content-Type", "text/plain").setBody(text)
+        return MockResponse().setHeader("Content-Type", "text/plain").addHeader("Server", "MockWebServer").setBody(text)
     }
 
     // 将接口上传的文件复制到应用缓存目录

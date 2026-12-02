@@ -19,6 +19,7 @@ import com.drake.net.Trace
 import com.drake.net.sample.R
 import com.drake.net.sample.constants.Api
 import com.drake.net.sample.databinding.FragmentSimpleRequestBinding
+import com.drake.net.utils.runMain
 import com.drake.net.utils.scopeNetLife
 import okhttp3.Call
 import okhttp3.Callback
@@ -53,29 +54,29 @@ class SimpleRequestFragment :
     }
 
     private fun OKGET() {
-        scopeNetLife {
-            // 使用 Net 库的全局 OkHttpClient
-            val request = Request.Builder()
-                .url(Api.HOST + Api.TEXT)
-                .addHeader("User-Agent", setDefaultUserAgent())
-                .get()
-                .build()
-            NetConfig.okHttpClient.newCall(request).enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    e.printStackTrace()
+        // 使用 Net 库的全局 OkHttpClient
+        val request = Request.Builder()
+            .url(Api.HOST + Api.TEXT)
+            .addHeader("User-Agent", setDefaultUserAgent())
+            .get()
+            .build()
+        NetConfig.okHttpClient.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                e.printStackTrace()
+                runMain {
+                    binding.tvFragment.text = "请求失败"
                 }
+            }
 
-                override fun onResponse(call: Call, response: Response) {
-                    if (response.isSuccessful) {
-                        val data = response.body?.string()
-                        binding.tvFragment.text = data
-                    } else {
-                        binding.tvFragment.text = "请求失败，状态码：${response.code}"
-                    }
-                    response.close()
+            override fun onResponse(call: Call, response: Response) {
+                val data = response.use {
+                    response.body?.string() ?: "请求失败"
                 }
-            })
-        }
+                runMain {
+                    binding.tvFragment.text = data
+                }
+            }
+        })
     }
 
     private fun GET() {

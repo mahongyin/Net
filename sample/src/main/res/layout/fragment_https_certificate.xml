@@ -17,6 +17,12 @@
             android:text="信任所有证书" />
 
         <Button
+            android:id="@+id/btn_default_certificate"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="默认系统CA校验" />
+
+        <Button
             android:id="@+id/btn_import_certificate"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
