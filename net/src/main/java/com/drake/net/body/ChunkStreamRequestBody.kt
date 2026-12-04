@@ -11,15 +11,15 @@ import kotlin.math.min
 /**
  * 分段上传请求体
  * 流式请求体，用于分段上传文件, 注意：InputStream 只能被消费一次, 重试应由调用方重新创建 body 完成,
- * 某些拦截器 影响stream式分片上传 EOF问题, 导致上传终断
+ * TODO 注意 某些拦截器 影响stream式分片上传 EOF问题, 导致上传中断
+ * 可以使用单独新建okhttpClient实例, 或者去掉拦截器, 来解决这个问题
  */
 class ChunkStreamRequestBody(
     private val inputStream: InputStream,
     private val fileLength: Long,// 文件总长度
     private val startOffset: Long,// 分片起始偏移量
     private val chunkSize: Long,// 分片大小
-    private var mediaType: MediaType? = null,
-    private val listener: (currentBytes: Long) -> Unit // 进度回调接口
+    private var mediaType: MediaType? = null
 ) : RequestBody() {
     override fun contentLength(): Long {
         // 返回当前分片的实际大小（最后一个分片可能小于 chunkSize）
@@ -46,21 +46,20 @@ class ChunkStreamRequestBody(
             if (skip <= 0) throw IOException("无法定位到分片起始位置: $startOffset")
             skipped += skip
         }
+        // 进度回调约每 8KB 一次(5MB 分片约 640 次), 不节流会刷爆主线程消息队列导致掉帧
         val buffer = ByteArray(8192)
         var remaining = totalBytes
-        var currentBytes = 0L
         while (remaining > 0) {
+            // 进度回调约每 8KB 一次(5MB 分片约 640 次), 不节流会刷爆主线程消息队列导致掉帧
             val read = inputStream.read(buffer, 0, min(buffer.size.toLong(), remaining).toInt())
             // 不能 break: 实际写入字节必须等于 contentLength, 否则服务端会因请求体不完整而断开连接
-            if (read == -1) throw IOException("分片数据不完整: 已读取 $currentBytes / $totalBytes 字节，检查inputStream是否被拦截器消费")
+            if (read == -1) throw IOException("分片数据不完整: 已读取 $remaining / $totalBytes 字节，检查inputStream是否被拦截器消费")
             sink.write(buffer, 0, read)
             remaining -= read
-            currentBytes += read
-            listener.invoke(currentBytes)
         }
     }
 
-
+//    从文件中读取分片数据
 //    @Throws(IOException::class)
 //    override fun  writeTo2(sink: BufferedSink) {
 //        val bytesToWrite = contentLength()
@@ -74,11 +73,6 @@ class ChunkStreamRequestBody(
 //                val bytesToWriteNow = min(read.toLong(), bytesToWrite - totalBytesRead).toInt()
 //                sink.write(buffer, 0, bytesToWriteNow)
 //                totalBytesRead += bytesToWriteNow.toLong()
-//
-//                // 回调实时进度
-//                if (listener != null) {
-//                    listener.onProgress(startOffset + totalBytesRead, fileLength)
-//                }
 //            }
 //        }
 //    }

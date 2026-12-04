@@ -4,7 +4,6 @@ import com.drake.net.request.MediaConst
 import okhttp3.MediaType
 import okhttp3.RequestBody
 import okio.BufferedSink
-import kotlin.math.min
 
 
 /**
@@ -14,8 +13,7 @@ import kotlin.math.min
  */
 class ChunkByteRequestBody(
     private val chunkBytes: ByteArray,// 分片大小
-    private val mediaType: MediaType? = null,
-    private val listener: (currentBytes: Long) -> Unit // 进度回调接口
+    private val mediaType: MediaType? = null
 ) : RequestBody() {
 
     override fun contentLength(): Long {
@@ -27,21 +25,31 @@ class ChunkByteRequestBody(
         return mediaType ?: MediaConst.OCTET_STREAM
     }
 
+    //本质是"写进 okio Buffer"的进度，不是真实网络发送进度
     override fun writeTo(sink: BufferedSink) {
-        val bytesToWrite = contentLength()
-        val buffer = ByteArray(8192) // 8KB 缓冲
-        var totalBytesRead: Long = 0
-        var read = 0
-        while (totalBytesRead < bytesToWrite && (chunkBytes.inputStream().read(buffer)
-                .also { read = it }) != -1
-        ) {
-            val bytesToWriteNow = min(read.toLong(), bytesToWrite - totalBytesRead).toInt()
-            sink.write(buffer, 0, bytesToWriteNow)
-            totalBytesRead += bytesToWriteNow.toLong()
-
-            // 回调实时进度
-            listener.invoke(totalBytesRead)
+        val blockSize = 8192
+        var offset = 0
+        while (offset < chunkBytes.size) {
+            val size = minOf(blockSize, chunkBytes.size - offset)
+            sink.write(chunkBytes, offset, size)
+            offset += size
         }
-
     }
+
+//    override fun writeTo2(sink: BufferedSink) {
+//        //多一层 ByteArrayInputStream 和临时 buffer 拷贝
+//        // inputStream 必须只创建一次: 原写法每轮循环都新建流, 导致大分片反复写入开头 8KB
+//        chunkBytes.inputStream().use { input ->
+//            val buffer = ByteArray(8192) // 8KB 缓冲
+//            var totalBytesRead = 0L
+//            while (totalBytesRead < chunkBytes.size) {
+//                val read = input.read(buffer)
+//                if (read == -1) break
+//                sink.write(buffer, 0, read)
+//                totalBytesRead += read.toLong()
+//                // 回调实时进度
+//                listener.invoke(totalBytesRead)
+//            }
+//        }
+//    }
 }

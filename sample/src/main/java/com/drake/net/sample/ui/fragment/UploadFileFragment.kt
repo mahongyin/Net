@@ -14,6 +14,7 @@ import com.drake.net.body.ChunkStreamRequestBody
 import com.drake.net.component.Progress
 import com.drake.net.exception.RequestParamsException
 import com.drake.net.interfaces.ProgressListener
+import com.drake.net.okhttp.toNetOkhttp
 import com.drake.net.sample.R
 import com.drake.net.sample.constants.Api
 import com.drake.net.sample.contract.AlbumSelectContract
@@ -41,6 +42,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -128,7 +131,7 @@ class UploadFileFragment : EngineFragment<FragmentUploadFileBinding>(R.layout.fr
             // 否则用户只能看到 "分片上传失败: 400", 完全不知道是 fileMd5 格式问题
             throw IOException(readServerError(e, "预检请求被服务端拒绝(HTTP ${e.response.code})"), e)
         }
-        if (!info.success) throw IOException("服务端预检失败: ${info.error}")
+        if (info.success != 1) throw IOException("服务端预检失败: ${info.error}")
         info
     }
 
@@ -206,12 +209,14 @@ class UploadFileFragment : EngineFragment<FragmentUploadFileBinding>(R.layout.fr
     private fun showMergeResult(filePath: String, fileSize: Long) {
         binding.seek.post {
             if (!isAdded) return@post
-            binding.seek.progress = 100
-            binding.tvProgress.text = buildString {
+            val msg = buildString {
                 append("分片合并完成: 100%")
-                append("\n\n文件路径: $filePath")
-                append("\n\n文件大小: ${Formatter.formatFileSize(requireContext(), fileSize)}")
+                append("\n文件路径: $filePath")
+                append("\n文件大小: ${Formatter.formatFileSize(requireContext(), fileSize)}")
             }
+            Log.i("mhyLog", msg);
+            binding.seek.progress = 100
+            binding.tvProgress.text = msg
         }
     }
 
@@ -252,7 +257,9 @@ class UploadFileFragment : EngineFragment<FragmentUploadFileBinding>(R.layout.fr
             showMergeResult(mergedPath, precheck.fileSize)
             return
         }
+        // 已上传的分片
         val uploadedChunks = precheck.uploadedChunks.filterNotNull()
+        // 未完的分片
         val pendingChunks = (0 until totalChunks).filterNot { uploadedChunks.contains(it) }
 
         // 整个文件的上传进度: 已上传字节数 + 各分片实时增量
@@ -260,74 +267,126 @@ class UploadFileFragment : EngineFragment<FragmentUploadFileBinding>(R.layout.fr
         // 分片回调的是该分片的累计字节, 与上次相减才是本次增量
         val lastChunkBytes = ConcurrentHashMap<Int, Long>()
         val finishedChunks = AtomicInteger(uploadedChunks.size)
-        // 进度 UI 节流, 多个分片并发回调时只保留最后一次刷新
-        val lastProgressTime = AtomicLong(0L)
 
-        // 2. 并发上传剩余分片, 信号量限制并发数避免挤占带宽
+        // 2. 顺序上传剩余分片: 每片读进 ByteArray 后上传, 避免流式 body 被拦截器提前读到 EOF
         coroutineScope {
+            //case1 将分片 byte 数组封装成 RequestBody, 顺序上传
             /*context.contentResolver.openInputStream(fileUri)?.use { input ->
-                var skipped = 0L
-                pendingChunks.map{ chunkIndex ->
+                // 记录流已消费字节数(skip + read), 只跳过服务端已接收的分片
+                var consumed = 0L
+                pendingChunks.forEach { chunkIndex ->
                     val offset = chunkIndex * CHUNK_SIZE.toLong()
-                    while (skipped < offset) {
-                        val s = input.skip(offset - skipped)
-                        if (s <= 0) return@use  // 跳过头了或流结束
-                        skipped += s
+                    while (consumed < offset) {
+                        val skippedBytes = input.skip(offset - consumed)
+                        if (skippedBytes <= 0) throw IOException("无法定位到分片 $chunkIndex 的起始位置 $offset")
+                        consumed += skippedBytes
                     }
-                    val buffer = ByteArray(CHUNK_SIZE)
+                    // 按实际长度精确分配, 避免 ByteArray(CHUNK_SIZE) + copyOf 的双份内存
+                    val length = chunkLength(chunkIndex, fileSize).toInt()
+                    val chunkBytes = ByteArray(length)
                     var read = 0
-                    while (read < CHUNK_SIZE) {
-                        val r = input.read(buffer, read, CHUNK_SIZE - read)
+                    while (read < length) {
+                        val r = input.read(chunkBytes, read, length - read)
                         if (r == -1) break
                         read += r
                     }
-                    if (read != 0) {
-                        val chunkBytes = buffer.copyOf(read)
-                        val chunkBody = ChunkByteRequestBody(
-                            chunkBytes = chunkBytes,
-                           mediaType = "application/octet-stream".toMediaTypeOrNull(),
-                            listener = { onProgress ->
-                                showProgress(offset, fileSize, finishedChunks.get(), totalChunks)
+                    if (read != length) {
+                        throw IOException("分片 $chunkIndex 读取不完整: $read/$length, offset=$offset")
+                    }
+                    consumed += read
+                    // 当前分片开始前的累计字节, 进度 = base + 分片内实时字节
+                    val baseBytes = uploadedBytes.get()
+                    // byte body 可重复写, 重试无需重开流/重建 body
+                    run {
+                        repeat(MAX_CHUNK_RETRY) { attempt ->
+                            try {
+                                val chunkBody = ChunkByteRequestBody(
+                                    chunkBytes = chunkBytes,
+                                    mediaType = "application/octet-stream".toMediaTypeOrNull()
+                                )
+                                val result = Post<ChunkResult>(SERVER_URL) {
+                                    param("fileMd5", fileMd5)
+                                    param("chunkIndex", chunkIndex.toString())
+                                    param("totalChunks", totalChunks.toString())
+                                    param("file", filename, chunkBody)
+                                    addUploadListener(object : ProgressListener() {
+                                        override fun onProgress(p: Progress) {
+                                            showProgress(p, baseBytes + p.currentByteCount, fileSize, finishedChunks.get(), totalChunks)
+                                        }
+                                    })
+                                }.await()
+                                // 参数非法/保存失败时服务端返回 400 或 success=false, 都按失败处理以便重试;
+                                // 分片正被合并占用时服务端回 success=false + retryable=true, 同样走这条重试路径
+                                if (result.success != 1) {
+                                    throw IOException(result.error ?: "分片 $chunkIndex 上传失败")
+                                }
+                                return@run
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                if (attempt == MAX_CHUNK_RETRY - 1) throw e
+                                delay(RETRY_INTERVAL * (attempt + 1))
                             }
-                        )
-                        val result = Post<ChunkResult>(SERVER_URL) {
-                            param("fileMd5", fileMd5)
-                            param("chunkIndex", chunkIndex.toString())
-                            param("totalChunks", totalChunks.toString())
-                            param("file", filename, chunkBody)
-                        }.await()
-                        // 参数非法/保存失败时服务端返回 400 或 success=false, 都按失败处理以便重试;
-                        // 分片正被合并占用时服务端回 success=false + retryable=true, 同样走这条重试路径
-                        if (!result.success) {
-                            throw IOException(result.error ?: "分片 $chunkIndex 上传失败")
                         }
                     }
+                    uploadedBytes.addAndGet(read.toLong())
                     finishedChunks.incrementAndGet()
                 }
                 return@coroutineScope
             }*/
+            //case2 用InputStream的流式分片上传
+//            val inputStream = context.contentResolver.openInputStream(fileUri)
+//                ?: throw IOException("无法打开文件: $fileUri")
             val semaphore = Semaphore(MAX_CONCURRENT_CHUNKS)
             pendingChunks.map { chunkIndex ->
                 async {
                     semaphore.withPermit {
-                        uploadChunk(
-                            context = context,
-                            fileUri = fileUri,
-                            fileMd5 = fileMd5,
-                            filename = filename,
-                            fileSize = fileSize,
-                            chunkIndex = chunkIndex,
-                            totalChunks = totalChunks
-                        ) { currentBytes ->
-                            val lastBytes = lastChunkBytes.put(chunkIndex, currentBytes) ?: 0L
-                            val uploaded = uploadedBytes.addAndGet(currentBytes - lastBytes)
-                            // 进度回调约每 8KB 一次(5MB 分片约 640 次), 不节流会刷爆主线程消息队列导致掉帧
-                            val now = SystemClock.elapsedRealtime()
-                            if (now - lastProgressTime.get() >= PROGRESS_INTERVAL) {
-                                lastProgressTime.set(now)
-                                showProgress(uploaded, fileSize, finishedChunks.get(), totalChunks)
+                        withContext(Dispatchers.IO) {
+                            repeat(MAX_CHUNK_RETRY) { attempt ->
+                                try {
+                                    // 每个分片必须独立打开文件流: 多分片共用一个流会因并发读写导致数据错乱
+                                    // contentResolver打开是AutoCloseInputStream 会在关闭时自动调用 inputStream.close()，这是一次性流, 不能重复使用
+                                    val inputStream = context.contentResolver.openInputStream(fileUri)
+                                        ?: throw IOException("无法打开文件: $fileUri")
+                                    inputStream.use {
+                                        val chunkBody = ChunkStreamRequestBody(
+                                            inputStream = BufferedInputStream(inputStream),
+                                            fileLength = fileSize,
+                                            startOffset = chunkIndex * CHUNK_SIZE.toLong(),
+                                            chunkSize = CHUNK_SIZE.toLong(),
+                                            mediaType = "application/octet-stream".toMediaTypeOrNull()
+                                        )
+                                        val result = Post<ChunkResult>(SERVER_URL) {
+                                            param("fileMd5", fileMd5)
+                                            param("chunkIndex", chunkIndex.toString())
+                                            param("totalChunks", totalChunks.toString())
+                                            param("file", filename, chunkBody)
+                                            //mhyTag 重点！！ 新建 OkHttpClient 实例, 避免与全局的 OkHttpClient 拦截器消费inputStream
+                                            okHttpClient = OkHttpClient.Builder().toNetOkhttp().build()//才能用net库的进度
+                                            addUploadListener(object : ProgressListener() {
+                                                override fun onProgress(p: Progress) {
+                                                    val lastBytes = lastChunkBytes.put(chunkIndex, p.currentByteCount) ?: 0L
+                                                    val uploaded = uploadedBytes.addAndGet(p.currentByteCount - lastBytes)
+                                                    showProgress(p, uploaded, fileSize, finishedChunks.get(), totalChunks)
+                                                }
+                                            })
+                                        }.await()
+                                        // 参数非法/保存失败时服务端返回 400 或 success=false, 都按失败处理以便重试;
+                                        // 分片正被合并占用时服务端回 success=false + retryable=true, 同样走这条重试路径
+                                        if (result.success !=1) {
+                                            throw IOException(result.error ?: "分片 $chunkIndex 上传失败")
+                                        }
+                                    }
+                                    return@withContext
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    if (attempt == MAX_CHUNK_RETRY - 1) throw e
+                                    delay(RETRY_INTERVAL * (attempt + 1))
+                                }
                             }
                         }
+
                     }
                     finishedChunks.incrementAndGet()
                 }
@@ -338,88 +397,6 @@ class UploadFileFragment : EngineFragment<FragmentUploadFileBinding>(R.layout.fr
         mergeFileOnServer(fileMd5, totalChunks, filename, fileSize)
     }
 
-    /**
-     * 上传单个分片
-     *
-     * 连接被服务端中断/写入超时都会抛异常(见 [ChunkStreamRequestBody]), 此处重试;
-     * 每次重试必须重新创建 body 并重新打开文件流: 流只能被消费一次
-     */
-    private suspend fun uploadChunk(
-        context: Context,
-        fileUri: Uri,
-        fileMd5: String,
-        filename: String,
-        fileSize: Long,
-        chunkIndex: Int,
-        totalChunks: Int,
-        onProgress: (currentBytes: Long) -> Unit
-    ) {
-        withContext(Dispatchers.IO) {
-            repeat(MAX_CHUNK_RETRY) { attempt ->
-                try {
-                    // 重置该分片的进度基准, 避免重试时进度倒退成负数
-                    onProgress(0L)
-                    uploadChunkOnce(
-                        context = context,
-                        fileUri = fileUri,
-                        fileMd5 = fileMd5,
-                        filename = filename,
-                        fileSize = fileSize,
-                        chunkIndex = chunkIndex,
-                        totalChunks = totalChunks,
-                        onProgress = onProgress
-                    )
-                    return@withContext
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (attempt == MAX_CHUNK_RETRY - 1) throw e
-                    delay(RETRY_INTERVAL * (attempt + 1))
-                }
-            }
-        }
-    }
-
-    /**
-     * 上传单个分片(单次尝试)
-     *
-     * 每个分片必须独立打开文件流: 多分片共用一个流会因并发读写导致数据错乱
-     */
-    private suspend fun CoroutineScope.uploadChunkOnce(
-        context: Context,
-        fileUri: Uri,
-        fileMd5: String,
-        filename: String,
-        fileSize: Long,
-        chunkIndex: Int,
-        totalChunks: Int,
-        onProgress: (currentBytes: Long) -> Unit
-    ) {
-        // contentResolver打开是AutoCloseInputStream 会在关闭时自动调用 inputStream.close()，这是一次性流, 不能重复使用
-        val inputStream = context.contentResolver.openInputStream(fileUri)
-            ?: throw IOException("无法打开文件: $fileUri")
-        inputStream.use {
-            val chunkBody = ChunkStreamRequestBody(
-                inputStream = it,
-                fileLength = fileSize,
-                startOffset = chunkIndex * CHUNK_SIZE.toLong(),
-                chunkSize = CHUNK_SIZE.toLong(),
-                mediaType = "application/octet-stream".toMediaTypeOrNull(),
-                listener = { currentBytes-> onProgress(currentBytes) }
-            )
-            val result = Post<ChunkResult>(SERVER_URL) {
-                param("fileMd5", fileMd5)
-                param("chunkIndex", chunkIndex.toString())
-                param("totalChunks", totalChunks.toString())
-                param("file", filename, chunkBody)
-            }.await()
-            // 参数非法/保存失败时服务端返回 400 或 success=false, 都按失败处理以便重试;
-            // 分片正被合并占用时服务端回 success=false + retryable=true, 同样走这条重试路径
-            if (result.success !=1) {
-                throw IOException(result.error ?: "分片 $chunkIndex 上传失败")
-            }
-        }
-    }
 
     /** 分片的实际字节数, 最后一个分片可能小于分片大小 */
     private fun chunkLength(chunkIndex: Int, fileSize: Long): Long {
@@ -427,16 +404,21 @@ class UploadFileFragment : EngineFragment<FragmentUploadFileBinding>(R.layout.fr
         return minOf(fileSize - startOffset, CHUNK_SIZE.toLong()).coerceAtLeast(0)
     }
 
-    private fun showProgress(uploadedBytes: Long, fileSize: Long, finishedChunks: Int, totalChunks: Int) {
+    /**
+     * 当前分片 和总文件进度
+     */
+    private fun showProgress(p :Progress, uploadedBytes: Long, fileSize: Long, finishedChunks: Int, totalChunks: Int) {
         val progress = if (fileSize <= 0) 0 else (uploadedBytes * 100 / fileSize).toInt()
+        val msg = buildString {
+            append("\n总进度: ${progress}% 已完成分片$finishedChunks/$totalChunks 已上传: ${Formatter.formatFileSize(requireContext(), uploadedBytes)}/${Formatter.formatFileSize(requireContext(), fileSize)}")
+            append("\n当前分片大小: ${p.totalSize()} 已上传: ${p.currentSize()} 剩余: ${p.remainSize()} 进度: ${p.progress()}% 速度: ${p.speedSize()}/s")
+            //append("\n已使用时间: ${p.useTime()}  剩余时间: ${p.remainTime()}")
+        }
+        Log.i("mhyLog", msg)
         binding.seek.post {
             if (!isAdded) return@post
             binding.seek.progress = progress
-            binding.tvProgress.text = buildString {
-                append("上传进度: $progress%  已完成分片: $finishedChunks/$totalChunks")
-                append("\n\n文件大小: ${Formatter.formatFileSize(requireContext(), fileSize)}")
-                append("  已上传: ${Formatter.formatFileSize(requireContext(), uploadedBytes)}")
-            }
+            binding.tvProgress.text = msg
         }
     }
 

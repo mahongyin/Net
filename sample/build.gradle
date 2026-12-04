@@ -72,10 +72,6 @@ dependencies {
     implementation "com.github.bumptech.glide:glide:4.11.0"
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:$coroutine_version"
     implementation "com.github.liangjingkanji:BRV:$brv_version" // 提供自动分页/缺省页/自动下拉刷新功能
-    implementation "com.github.chuckerteam.chucker:library:4.0.0" // 通知栏监听网络日志
-    debugImplementation files("libs/monitor-release.aar")
-    //debugImplementation("com.github.leavesCZY.Monitor:monitor-no-op:1.2.1")
-    releaseImplementation("com.github.leavesCZY.Monitor:monitor-no-op:1.2.1")
 
     // ------------------------------JSON解析-------------------------------------
     implementation "org.jetbrains.kotlinx:kotlinx-serialization-json:1.3.2" // JSON序列化库, 首选推荐使用
@@ -99,4 +95,5 @@ dependencies {
     implementation 'com.github.liangjingkanji:LogCat:1.2.4'
     //implementation 'io.nerdythings:okhttp-profiler:1.1.1'
     debugImplementation 'com.squareup.leakcanary:leakcanary-android:2.12'
+    implementation "com.github.chuckerteam.chucker:library:4.0.0" // 通知栏监听网络日志
 }
