@@ -411,7 +411,7 @@ class UploadFileFragment : EngineFragment<FragmentUploadFileBinding>(R.layout.fr
         val progress = if (fileSize <= 0) 0 else (uploadedBytes * 100 / fileSize).toInt()
         val msg = buildString {
             append("\n总进度: ${progress}% 已完成分片$finishedChunks/$totalChunks 已上传: ${Formatter.formatFileSize(requireContext(), uploadedBytes)}/${Formatter.formatFileSize(requireContext(), fileSize)}")
-            append("\n当前分片大小: ${p.totalSize()} 已上传: ${p.currentSize()} 剩余: ${p.remainSize()} 进度: ${p.progress()}% 速度: ${p.speedSize()}/s")
+            append("\n当前分片: ${p.progress()}% 已上传: ${p.currentSize()}/${p.totalSize()} 剩余: ${p.remainSize()} 速度: ${p.speedSize()}/s")
             //append("\n已使用时间: ${p.useTime()}  剩余时间: ${p.remainTime()}")
         }
         Log.i("mhyLog", msg)
