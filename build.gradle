@@ -5,7 +5,7 @@ buildscript {
         kotlin_version = '1.8.10'
         brv_version = '1.5.2'
         coroutine_version = '1.6.1'
-        okhttp_version = "4.10.0"
+        okhttp_version = "4.12.1"
     }
 
     repositories {

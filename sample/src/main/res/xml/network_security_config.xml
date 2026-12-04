@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  仅用于演示项目: 示例服务端是内网 http://192.168.1.100/upchunk/index.php,
+  本地 Mock 服务是 http://127.0.0.1:8091, 两者都是明文 HTTP, 必须放行才能请求.
+
+  正式项目不要把 base-config 全量放开, 应只对必要域名放行:
+  <network-security-config>
+      <base-config cleartextTrafficPermitted="false" />
+      <domain-config cleartextTrafficPermitted="true">
+          <domain includeSubdomains="true">192.168.1.100</domain>
+      </domain-config>
+  </network-security-config>
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

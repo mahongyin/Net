@@ -114,13 +114,16 @@ object NetOkHttpInterceptor : Interceptor {
         } catch (e: SocketTimeoutException) {
             throw NetSocketTimeoutException(request, e.message, e)
         } catch (e: ConnectException) {
-            throw NetConnectException(request, cause = e)
+            // ConnectException 的 message 是 "Failed to connect to /ip:port", 丢掉它调用方只能看到 null
+            throw NetConnectException(request, e.message ?: e.javaClass.simpleName, e)
         } catch (e: UnknownHostException) {
             throw NetUnknownHostException(request, message = e.message)
         } catch (e: NetException) {
             throw e
         } catch (e: Throwable) {
-            throw HttpFailureException(request, cause = e)
+            // message 必须兜底: 只传 cause 会让 message 为 null, 调用方 catch 到后只能打印
+            // "分片上传失败: null"(例如流式 body 读到 EOF), 连异常类型都看不到, 无法定位
+            throw HttpFailureException(request, e.message ?: e.javaClass.simpleName, e)
         } finally {
             if (response?.body == null) {
                 removeRunningCall(chain)

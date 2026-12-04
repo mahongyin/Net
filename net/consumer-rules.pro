@@ -1,2 +1,4 @@
 -keep class okhttp3.** { *; }
 -keep class com.drake.net.exception.** { *; }
+-keep class com.drake.net.transform.** { *; }
+-keep class com.drake.net.tag.** { *; }

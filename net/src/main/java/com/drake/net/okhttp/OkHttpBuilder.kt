@@ -116,8 +116,9 @@ fun OkHttpClient.Builder.trustSSLCertificate() = apply {
     setSSLCertificate(null)
 }
 /**
- * 验证证书过期 比全信任强点，但仍不安全
+ * 证书过期只查 notBefore/notAfter, 不校验证书链是否连接到受信任根CA, 不如Okhttp不设任何自定义SSL工厂的默认策略安全
  */
+@Deprecated("不推荐使用，不如默认策略安全，除非你的证书是非CA签发的，或者证书链有问题，只验证有效期")
 fun OkHttpClient.Builder.verifySSLCertificate() = apply {
     // client.hostnameVerifier(); // == OkHostnameVerifier.INSTANCE
     hostnameVerifier(Https.VerifyHostnameVerifier)

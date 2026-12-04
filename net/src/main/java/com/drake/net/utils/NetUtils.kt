@@ -24,14 +24,17 @@
 
 package com.drake.net.utils
 
+import android.Manifest
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
+import androidx.annotation.RequiresPermission
 
 /**
  * 是否处于联网中
  */
+@RequiresPermission(Manifest.permission.ACCESS_NETWORK_STATE)
 fun Context.isNetworking(): Boolean {
     val connectivityManager = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {

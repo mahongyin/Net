@@ -23,12 +23,19 @@
             android:layout_height="wrap_content"
             android:text="上传 File 文件" />
 
+        <Button
+            android:id="@+id/btnChunkFile"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="上传 分片文件" />
+
         <SeekBar
             android:id="@+id/seek"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_margin="16dp"
             android:gravity="center"
+            android:focusable="false"
             android:text="等待下载完成"
             android:textSize="18dp"
             android:textStyle="bold" />

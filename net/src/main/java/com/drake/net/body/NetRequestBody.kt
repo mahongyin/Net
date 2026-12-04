@@ -28,7 +28,7 @@ import com.drake.net.component.Progress
 import com.drake.net.interfaces.ProgressListener
 import okhttp3.MediaType
 import okhttp3.RequestBody
-import okhttp3.internal.closeQuietly
+//import okhttp3.internal.closeQuietly
 import okio.*
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -50,6 +50,18 @@ class NetRequestBody(
         return contentLength
     }
 
+    /**
+     * 必须转发给被包装的 body
+     * 否则无法重写的流式 body(如分片上传)会被 OkHttp 静默重试, 而它只能被消费一次
+     */
+    override fun isOneShot(): Boolean {
+        return body.isOneShot()
+    }
+
+    override fun isDuplex(): Boolean {
+        return body.isDuplex()
+    }
+
     @Throws(IOException::class)
     override fun writeTo(sink: BufferedSink) {
         if (sink is Buffer ||
@@ -58,7 +70,11 @@ class NetRequestBody(
         } else {
             val bufferedSink: BufferedSink = sink.toProgress().buffer()
             body.writeTo(bufferedSink)
-            bufferedSink.closeQuietly()
+            //bufferedSink.closeQuietly()
+            // 只能 flush 不能 close: close 会连带关闭 OkHttp 底层的 Codec Sink(连接状态机被提前推进),
+            // 并且 close 过程中的 IO 异常会被静默丢弃, 导致真实的上传失败被掩盖为
+            // IllegalStateException: state: 2 (Http1ExchangeCodec.readResponseHeaders)
+            bufferedSink.flush()
             if (contentLength == -1L) {
                 progressListeners?.forEach { progressListener ->
                     progressListener.onProgress(

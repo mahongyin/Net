@@ -25,6 +25,7 @@
 package com.drake.net.request
 
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 
 object MediaConst {
 
@@ -48,7 +49,7 @@ object MediaConst {
 
     val FORM = "multipart/form-data".toMediaType()
 
-    val OCTET_STREAM = "application/octet-stream".toMediaType()
+    val OCTET_STREAM = "application/octet-stream".toMediaTypeOrNull()
 
     val URLENCODED = "application/x-www-form-urlencoded".toMediaType()
 }

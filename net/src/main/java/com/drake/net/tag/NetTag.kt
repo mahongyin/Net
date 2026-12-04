@@ -24,6 +24,7 @@
 
 package com.drake.net.tag
 
+import android.net.Uri
 import com.drake.net.interfaces.ProgressListener
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -83,5 +84,11 @@ sealed class NetTag {
     @JvmInline
     value class DownloadFileDir(val value: String) {
         constructor(fileDir: File) : this(fileDir.absolutePath)
+    }
+
+    data class FileInfo(val uri: Uri){
+        var fileMd5: String = ""
+        var fileName: String? = ""
+        var fileSize: Long = 0
     }
 }
