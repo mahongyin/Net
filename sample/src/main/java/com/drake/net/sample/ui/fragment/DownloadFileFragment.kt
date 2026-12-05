@@ -1,6 +1,7 @@
 package com.drake.net.sample.ui.fragment
 
 import android.annotation.SuppressLint
+import android.os.Environment
 import android.view.Menu
 import android.view.MenuInflater
 import android.view.MenuItem
@@ -18,19 +19,51 @@ import java.io.File
 class DownloadFileFragment :
     EngineFragment<FragmentDownloadFileBinding>(R.layout.fragment_download_file) {
 
-    private lateinit var downloadScope: NetCoroutineScope
+    private enum class DownloadState { IDLE, DOWNLOADING, PAUSED }
+
+    private var downloadState = DownloadState.IDLE
+    private var downloadScope: NetCoroutineScope? = null
 
     @SuppressLint("SetTextI18n")
     override fun initView() {
-        setHasOptionsMenu(true)
-        downloadScope = scopeNetLife {
+        binding.downloadFile.setOnClickListener {
+            when (downloadState) {
+                DownloadState.IDLE, DownloadState.PAUSED -> startDownload()
+                DownloadState.DOWNLOADING -> {
+                    cancelDownload()
+                    downloadState = DownloadState.IDLE
+                    binding.seek.progress = 0
+                    binding.tvProgress.text = ""
+                    updateButtons()
+                }
+            }
+        }
+
+        binding.downloadPause.setOnClickListener {
+            when (downloadState) {
+                DownloadState.DOWNLOADING -> {
+                    cancelDownload()
+                    downloadState = DownloadState.PAUSED
+                }
+                DownloadState.PAUSED -> startDownload()
+                DownloadState.IDLE -> return@setOnClickListener
+            }
+            updateButtons()
+        }
+    }
+
+    @SuppressLint("SetTextI18n")
+    private fun startDownload() {
+        downloadState = DownloadState.DOWNLOADING
+        updateButtons()
+        val scope = scopeNetLife {
             val file =
                 Get<File>("https://dl.coolapk.com/down?pn=com.coolapk.market&id=NDU5OQ&h=46bb9d98&from=from-web") {
                     setDownloadFileName("net.apk")
-                    setDownloadDir(requireContext().filesDir)
+                    setDownloadDir(requireContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: requireContext().filesDir)
                     setDownloadMd5Verify()
                     setDownloadTempFile()
-                    setDownloadResume()
+                    setDownloadResume()// 断点续传
                     addDownloadListener(object : ProgressListener() {
                         override fun onProgress(p: Progress) {
                             binding.seek?.post {
@@ -46,19 +79,33 @@ class DownloadFileFragment :
                 }.await()
 
             // 下载完成才会执行此处(所有网络请求使用await都会等待请求完成), 只是监听文件下载完成请不要使用[addDownloadListener]
+            downloadState = DownloadState.IDLE
+            downloadScope = null
+            updateButtons()
+            binding.tvProgress.text = "下载完成: ${file.absolutePath}"
         }
+        scope.catch { e ->
+            if (downloadState == DownloadState.DOWNLOADING) {
+                downloadState = DownloadState.IDLE
+                updateButtons()
+                binding.tvProgress.text = "下载失败: ${e.message}"
+            }
+            handleError(e)
+        }
+        downloadScope = scope
     }
 
-    override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
-        super.onCreateOptionsMenu(menu, inflater)
-        inflater.inflate(R.menu.menu_download, menu)
+    private fun cancelDownload() {
+        downloadScope?.cancel()
+        downloadScope = null
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        when (item.itemId) {
-            R.id.cancel -> downloadScope.cancel() // 取消下载
-        }
-        return super.onOptionsItemSelected(item)
+    private fun updateButtons() {
+        binding.downloadFile.text =
+            if (downloadState == DownloadState.DOWNLOADING) "取消下载" else "下载"
+        binding.downloadPause.text =
+            if (downloadState == DownloadState.PAUSED) "继续" else "暂停"
+        binding.downloadPause.isEnabled = downloadState != DownloadState.IDLE
     }
 
     override fun initData() {
