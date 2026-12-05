@@ -1,6 +1,7 @@
 site_name: Net
 site_description: Net document
-repo_url: https://github.com/liangjingkanji/Net
+site_url: https://mahongyin.github.io/Net/
+repo_url: https://github.com/mahongyin/Net
 extra:
   social:
     - icon: fontawesome/brands/github
